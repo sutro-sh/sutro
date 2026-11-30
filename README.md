@@ -71,9 +71,8 @@ export SUTRO_API_URL="https://your-sutro-deployment.example.com"
 export SUTRO_API_KEY="sk_..."
 ```
 
-`SUTRO_API_URL` may be the Sutro deployment base URL or the same URL with `/v1`
-appended. The SDK normalizes either form to `/v1` and sends all requests through
-that deployment.
+`SUTRO_API_URL` is your Sutro deployment's origin. The SDK adds `/v1` and sends
+all requests through that deployment.
 
 Sutro API requests include `X-Sutro-SDK-Version` with the installed package
 version and default to `User-Agent: sutro-python/<version>`. The batch CLI keeps
@@ -402,7 +401,7 @@ sutro quotas
 
 The SDK has no centralized API fallback. Requests and deployment API keys are
 sent only to the Sutro deployment configured by `SUTRO_API_URL`. Manage and
-revoke those keys from that deployment's **API Keys** panel.
+revoke those keys under **Settings → API keys** in that deployment.
 
 Job data is retained for up to 90 days by default. Custom retention is
 available on request, and enterprise deployments can also support custom
