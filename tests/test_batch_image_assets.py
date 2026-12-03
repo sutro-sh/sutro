@@ -114,6 +114,12 @@ def test_table_download_sources_are_unchanged():
     )
 
 
+def keyed_capabilities():
+    response = Mock(status_code=200)
+    response.json.return_value = {"keyed_submission": 1}
+    return response
+
+
 @pytest.mark.parametrize(
     "media_kind,mime_type",
     [("image", "image/png"), ("pdf", "application/pdf")],
@@ -137,7 +143,7 @@ def test_plain_customer_json_is_not_an_implicit_asset_upload(
     client = Sutro.__new__(Sutro)
     job = Mock(status_code=200)
     job.json.return_value = {"results": "job-text"}
-    client.do_request = Mock(return_value=job)
+    client.do_request = Mock(side_effect=[keyed_capabilities(), job])
 
     result = client._run_one_batch_inference(
         rows,
@@ -158,8 +164,10 @@ def test_plain_customer_json_is_not_an_implicit_asset_upload(
     )
 
     assert result == "job-text"
-    client.do_request.assert_called_once()
-    assert client.do_request.call_args.args[1] == "batch-inference"
+    assert [call.args[1] for call in client.do_request.call_args_list] == [
+        "batch-capabilities",
+        "batch-inference",
+    ]
     assert client.do_request.call_args.kwargs["json"]["inputs"] == rows
     assert "image_assets" not in client.do_request.call_args.kwargs["json"]
 
@@ -176,7 +184,7 @@ def test_batch_submission_uploads_unique_asset_then_sends_receipt(asset_bytes, m
     job = Mock(status_code=200)
     job.json.return_value = {"results": "job-1"}
     client = Sutro.__new__(Sutro)
-    client.do_request = Mock(side_effect=[upload, job])
+    client.do_request = Mock(side_effect=[keyed_capabilities(), upload, job])
     result = client._run_one_batch_inference(
         [{"scan": asset}, {"scan": asset}],
         "media-function",
@@ -196,13 +204,16 @@ def test_batch_submission_uploads_unique_asset_then_sends_receipt(asset_bytes, m
     )
     assert result == "job-1"
     assert [call.args[1] for call in client.do_request.call_args_list] == [
+        "batch-capabilities",
         "image-assets",
         "batch-inference",
     ]
-    assert client.do_request.call_args_list[0].kwargs["json"] == {
+    assert client.do_request.call_args_list[1].kwargs["json"] == {
         "data": f"data:{mime_type};base64," + base64.b64encode(asset_bytes).decode()
     }
-    payload = client.do_request.call_args_list[1].kwargs["json"]
+    payload = client.do_request.call_args_list[2].kwargs["json"]
+    # Receipts are part of the keyed request that a replay resends unchanged.
+    assert payload["idempotency_key"]
     assert payload["image_assets"] == {digest: {"token": "signed"}}
     assert payload["inputs"] == [
         {"scan": {"asset_id": digest}},

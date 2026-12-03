@@ -2,6 +2,7 @@
 
 import json
 import traceback
+import uuid
 from unittest.mock import Mock
 
 import pytest
@@ -28,12 +29,28 @@ def client(monkeypatch):
     monkeypatch.setattr(
         "sutro.sdk.time.sleep", Mock(side_effect=AssertionError("No retry"))
     )
-    monkeypatch.setattr("requests.get", Mock(side_effect=AssertionError("No poll")))
+
+    def get(url, **kwargs):
+        # A deployment that predates keyed submission for every input.
+        assert url.endswith("/batch-capabilities"), "No poll"
+        return response(404, b'{"detail":"Not Found"}', "application/json")
+
+    monkeypatch.setattr("requests.get", get)
     monkeypatch.setattr(
         "requests.delete", Mock(side_effect=AssertionError("No cancel"))
     )
     monkeypatch.setattr("sutro.sdk._create_batch_traces", Mock(return_value=False))
     return result
+
+
+@pytest.fixture
+def keyed(client, monkeypatch):
+    """A deployment that replays keyed submissions; returns the waits."""
+    capabilities = response(200, b'{"keyed_submission":1}', "application/json")
+    monkeypatch.setattr("requests.get", Mock(return_value=capabilities))
+    sleeps = []
+    monkeypatch.setattr("sutro.sdk.time.sleep", sleeps.append)
+    return sleeps
 
 
 def response(status, body, content_type):
@@ -118,6 +135,154 @@ def test_successful_json_submission_returns_the_original_job(client, monkeypatch
 
     assert submit(client) == "job-synthetic"
     post.assert_called_once()
+
+
+def submitted_keys(post):
+    return [call.kwargs["json"]["idempotency_key"] for call in post.call_args_list]
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [
+        524,
+        502,
+        requests.ConnectionError("reset"),
+        requests.ReadTimeout("stalled"),
+        requests.exceptions.ChunkedEncodingError("truncated"),
+    ],
+)
+def test_keyed_submission_replays_a_lost_reply_under_the_same_key(
+    client, keyed, monkeypatch, lost
+):
+    accepted = response(200, b'{"results":"job-synthetic"}', "application/json")
+    first = (
+        lost
+        if isinstance(lost, Exception)
+        else response(lost, b"<html></html>", "text/html")
+    )
+    post = Mock(side_effect=[first, accepted])
+    monkeypatch.setattr("requests.post", post)
+
+    assert submit(client) == "job-synthetic"
+    first_key, replayed_key = submitted_keys(post)
+    assert first_key == replayed_key
+    uuid.UUID(first_key)
+    assert keyed == [2]
+    # A stalled attempt cannot outlive its bounded timeout.
+    for call in post.call_args_list:
+        connect, read = call.kwargs["timeout"]
+        assert connect == 10 and 0 < read <= 120
+
+
+def test_callers_key_is_sent_and_an_ingesting_reply_is_checked_again(
+    client, keyed, monkeypatch
+):
+    ingesting = response(
+        202, b'{"status":"INGESTING","idempotency_key":"order-7"}', "application/json"
+    )
+    ingesting.headers["Retry-After"] = "5"
+    accepted = response(
+        200,
+        b'{"status":"ACCEPTED","idempotency_key":"order-7","results":"job-synthetic"}',
+        "application/json",
+    )
+    post = Mock(side_effect=[ingesting, accepted])
+    monkeypatch.setattr("requests.post", post)
+
+    assert (
+        client.batch_run_function(
+            "function", [{"q": "row"}], stay_attached=False, idempotency_key="order-7"
+        )
+        == "job-synthetic"
+    )
+    assert submitted_keys(post) == ["order-7", "order-7"]
+    assert keyed == [5]
+
+
+def test_keyed_submission_does_not_replay_a_rejection(
+    client, keyed, monkeypatch, capsys
+):
+    conflict = response(
+        409,
+        b'{"detail":"Idempotency key belongs to a different request."}',
+        "application/json",
+    )
+    post = Mock(return_value=conflict)
+    monkeypatch.setattr("requests.post", post)
+
+    assert submit(client) is None
+    assert "belongs to a different request" in capsys.readouterr().out
+    post.assert_called_once()
+    assert keyed == []
+
+
+def test_keyed_replays_are_bounded_and_report_the_key(
+    client, keyed, monkeypatch, capsys
+):
+    from sutro.sdk import SUBMISSION_RETRIES
+
+    lost = response(524, b"<html></html>", "text/html")
+    # An HTTP-date Retry-After falls back to the client's own backoff.
+    lost.headers["Retry-After"] = "Wed, 21 Oct 2026 07:28:00 GMT"
+    post = Mock(return_value=lost)
+    monkeypatch.setattr("requests.post", post)
+
+    with pytest.raises(requests.HTTPError):
+        submit(client)
+    assert post.call_count == SUBMISSION_RETRIES + 1
+    (key,) = set(submitted_keys(post))
+    assert keyed == [2**attempt for attempt in range(1, SUBMISSION_RETRIES + 1)]
+    # The caller can still recover the job the lost replies may have created.
+    assert f"idempotency_key={key!r}" in capsys.readouterr().out
+
+
+def test_a_retained_input_past_the_deadline_reports_the_key(
+    client, keyed, monkeypatch, capsys
+):
+    ingesting = response(202, b'{"status":"INGESTING"}', "application/json")
+    ingesting.headers["Retry-After"] = "900"
+    post = Mock(return_value=ingesting)
+    monkeypatch.setattr("requests.post", post)
+
+    with pytest.raises(TimeoutError):
+        submit(client)
+    (key,) = submitted_keys(post)
+    assert keyed == []
+    assert f"idempotency_key={key!r}" in capsys.readouterr().out
+
+
+def test_an_attempt_never_starts_after_the_deadline(
+    client, keyed, monkeypatch, capsys
+):
+    from sutro.sdk import SUBMISSION_TIMEOUT_SECONDS
+
+    clock = [0.0]
+    monkeypatch.setattr("sutro.sdk.time.monotonic", lambda: clock[0])
+
+    def oversleep(seconds):
+        keyed.append(seconds)
+        clock[0] += SUBMISSION_TIMEOUT_SECONDS
+
+    monkeypatch.setattr("sutro.sdk.time.sleep", oversleep)
+    post = Mock(return_value=response(524, b"<html></html>", "text/html"))
+    monkeypatch.setattr("requests.post", post)
+
+    with pytest.raises(TimeoutError):
+        submit(client)
+    # The late wake gives up instead of dispatching with no time left.
+    post.assert_called_once()
+    (key,) = submitted_keys(post)
+    assert f"idempotency_key={key!r}" in capsys.readouterr().out
+
+
+def test_callers_key_needs_a_deployment_that_honours_it(client, monkeypatch):
+    post = Mock(side_effect=AssertionError("No submission"))
+    monkeypatch.setattr("requests.post", post)
+
+    with pytest.raises(ValueError, match="does not accept idempotency_key"):
+        client.batch_run_function(
+            "function", [{"q": "row"}], stay_attached=False, idempotency_key="order-7"
+        )
 
 
 def test_http_error_without_response_is_not_replaced_by_an_attribute_error(

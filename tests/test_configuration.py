@@ -640,14 +640,22 @@ class TestApiConfiguration(unittest.TestCase):
         request.assert_called_once()
 
 
+def keyed_capabilities():
+    response = MagicMock(status_code=200)
+    response.json.return_value = {"keyed_submission": 1}
+    return response
+
+
 class TestDeploymentRequestRouting(unittest.TestCase):
     def setUp(self):
         self.version_check = patch("sutro.sdk.check_version")
         self.version_check.start()
         self.addCleanup(self.version_check.stop)
 
+    @patch("sutro.sdk.requests.get")
     @patch("sutro.sdk.requests.post")
-    def test_polars_batch_function_posts_to_harmonize_v1(self, post):
+    def test_polars_batch_function_posts_to_harmonize_v1(self, post, get):
+        get.return_value = keyed_capabilities()
         response = MagicMock(status_code=200)
         response.json.return_value = {"results": "job-123"}
         post.return_value = response
@@ -694,9 +702,16 @@ class TestDeploymentRequestRouting(unittest.TestCase):
         self.assertEqual(payload["inputs"], df.to_dicts())
         self.assertEqual(payload["job_priority"], 0)
         self.assertFalse(payload["truncate_rows"])
+        self.assertEqual(
+            get.call_args.args[0],
+            "https://harmonize.example.test/v1/batch-capabilities",
+        )
+        self.assertTrue(payload["idempotency_key"])
 
+    @patch("sutro.sdk.requests.get")
     @patch("sutro.sdk.requests.post")
-    def test_module_level_interface_posts_to_harmonize_v1(self, post):
+    def test_module_level_interface_posts_to_harmonize_v1(self, post, get):
+        get.return_value = keyed_capabilities()
         response = MagicMock(status_code=200)
         response.json.return_value = {"results": "job-456"}
         post.return_value = response

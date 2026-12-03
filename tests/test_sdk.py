@@ -32,6 +32,10 @@ class TestSutro(unittest.TestCase):
             api_key="test_api_key",
             api_url="https://harmonize.example.test",
         )
+        # These cases describe a deployment that predates keyed submission.
+        keys = patch.object(Sutro, "_accepts_submission_keys", return_value=False)
+        keys.start()
+        self.addCleanup(keys.stop)
 
         # Setup capture of stdout for testing console output
         self.stdout_capture = io.StringIO()
@@ -201,20 +205,44 @@ class TestRequestRetries(unittest.TestCase):
             api_url="https://harmonize.example.test",
         )
 
+    @staticmethod
+    def timeout_response():
+        response = MagicMock()
+        response.status_code = 524
+        response.headers = {}
+        response.json.return_value = {"error": "Cloudflare timeout"}
+        response.raise_for_status.side_effect = requests.HTTPError(response=response)
+        return response
+
+    @patch.object(Sutro, "_accepts_submission_keys", return_value=False)
     @patch("requests.post")
-    def test_batch_submission_is_not_retried_after_524(self, mock_post):
-        timeout_response = MagicMock()
-        timeout_response.status_code = 524
-        timeout_response.json.return_value = {"error": "Cloudflare timeout"}
-        timeout_response.raise_for_status.side_effect = requests.HTTPError(
-            response=timeout_response
-        )
-        mock_post.return_value = timeout_response
+    def test_keyless_batch_submission_is_not_retried_after_524(self, mock_post, _keys):
+        mock_post.return_value = self.timeout_response()
 
         result = self.so.infer(["input"], stay_attached=False)
 
         self.assertIsNone(result)
         mock_post.assert_called_once()
+
+    @patch("sutro.sdk.time.sleep")
+    @patch.object(Sutro, "_accepts_submission_keys", return_value=True)
+    @patch("requests.post")
+    def test_keyed_batch_submission_is_replayed_after_524(
+        self, mock_post, _keys, sleep
+    ):
+        accepted = MagicMock(status_code=200)
+        accepted.json.return_value = {"results": "job-123"}
+        mock_post.side_effect = [self.timeout_response(), accepted]
+
+        result = self.so.infer(["input"], stay_attached=False)
+
+        self.assertEqual(result, "job-123")
+        keys = [
+            call.kwargs["json"]["idempotency_key"] for call in mock_post.call_args_list
+        ]
+        self.assertEqual(len(keys), 2)
+        self.assertEqual(keys[0], keys[1])
+        sleep.assert_called_once_with(2)
 
     @patch("requests.get")
     def test_zero_retry_budget_reraises_initial_524(self, mock_get):
@@ -261,6 +289,10 @@ class TestUserExperience(unittest.TestCase):
             api_key="test_api_key",
             api_url="https://harmonize.example.test",
         )
+        # These cases describe a deployment that predates keyed submission.
+        keys = patch.object(Sutro, "_accepts_submission_keys", return_value=False)
+        keys.start()
+        self.addCleanup(keys.stop)
 
         # Setup capture of stdout for testing console output
         self.stdout_capture = io.StringIO()

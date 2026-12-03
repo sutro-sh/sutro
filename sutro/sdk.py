@@ -78,6 +78,16 @@ FUNCTION_RUN_REQUEST_TIMEOUT = (10, 100)
 FUNCTION_RUN_POLL_REQUEST_TIMEOUT = 30
 FUNCTION_RUN_CANCEL_TIMEOUT = 2
 
+# A batch submission carrying an idempotency key is replayed after a lost or
+# refused reply: the deployment answers a replay with the original job.
+SUBMISSION_RETRY_STATUSES = frozenset({502, 503, 504, 524})
+SUBMISSION_RETRIES = 5
+SUBMISSION_TIMEOUT_SECONDS = 600
+# (connect, read) bounds for one attempt. The edge answers or fails within
+# 100 s, so an attempt that stalls longer is replayed rather than awaited.
+SUBMISSION_CONNECT_TIMEOUT_SECONDS = 10
+SUBMISSION_READ_TIMEOUT_SECONDS = 120
+
 _JOB_RESULTS_CACHE_METADATA_KEY = b"sutro.job_results"
 
 # Initialize colorama (required for Windows)
@@ -623,6 +633,96 @@ class Sutro:
                         raise
                     # Otherwise continue to next retry attempt
 
+    def _accepts_submission_keys(self) -> bool:
+        """Whether the deployment replays a keyed submission of any input."""
+        try:
+            response = self.do_request(
+                "GET",
+                "batch-capabilities",
+                timeout=(
+                    SUBMISSION_CONNECT_TIMEOUT_SECONDS,
+                    SUBMISSION_READ_TIMEOUT_SECONDS,
+                ),
+            )
+        except requests.HTTPError as error:
+            # Deployments that predate capability discovery.
+            if error.response is not None and error.response.status_code in (404, 405):
+                return False
+            raise
+        return response.json().get("keyed_submission") == 1
+
+    def _submit_batch(self, payload: dict, emit) -> requests.Response:
+        """POST a keyed submission, replaying it until its job is known.
+
+        Every attempt carries the same idempotency key, so a replay after a
+        lost reply returns the original job instead of creating another.
+        """
+        key = payload["idempotency_key"]
+        unconfirmed = (
+            f"Submission {key} was not confirmed. Submit again with "
+            f"idempotency_key={key!r} to receive its job; no duplicate is created."
+        )
+
+        def give_up() -> TimeoutError:
+            emit(unconfirmed)
+            return TimeoutError(unconfirmed)
+
+        deadline = time.monotonic() + SUBMISSION_TIMEOUT_SECONDS
+        failures = 0
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise give_up()
+            read_timeout = min(SUBMISSION_READ_TIMEOUT_SECONDS, remaining)
+            try:
+                response = self.do_request(
+                    "POST",
+                    "batch-inference",
+                    max_retries=0,
+                    json=payload,
+                    timeout=(SUBMISSION_CONNECT_TIMEOUT_SECONDS, read_timeout),
+                )
+            except requests.HTTPError as error:
+                failed = error.response
+                status = failed.status_code if failed is not None else None
+                if status not in SUBMISSION_RETRY_STATUSES:
+                    raise
+                if failures == SUBMISSION_RETRIES:
+                    emit(unconfirmed)
+                    raise
+                failures += 1
+                delay = _retry_after_seconds(failed)
+                wait = 2**failures if delay is None else delay
+                emit(
+                    f"Submission reply failed (HTTP {status}); "
+                    f"replaying key {key} in {wait}s"
+                )
+            except (
+                requests.ConnectionError,
+                requests.Timeout,
+                # The reply was cut off after the deployment may have accepted it.
+                requests.exceptions.ChunkedEncodingError,
+            ) as error:
+                if failures == SUBMISSION_RETRIES:
+                    emit(unconfirmed)
+                    raise
+                failures += 1
+                wait = 2**failures
+                emit(
+                    f"Submission reply lost ({type(error).__name__}); "
+                    f"replaying key {key} in {wait}s"
+                )
+            else:
+                # 202: the deployment is still retaining the input.
+                if response.status_code != 202:
+                    return response
+                delay = _retry_after_seconds(response)
+                wait = 5 if delay is None else delay
+                emit("Input is still being retained; checking the submission again")
+            if time.monotonic() + wait > deadline:
+                raise give_up()
+            time.sleep(wait)
+
     def _run_one_batch_inference(
         self,
         data: Union[List, pd.DataFrame, pl.DataFrame, str],
@@ -640,6 +740,7 @@ class Sutro:
         name: str,
         description: str,
         id_column: Optional[str],
+        idempotency_key: Optional[str] = None,
     ):
         # Validate name and description lengths
         if name is not None and len(name) > JOB_NAME_CHAR_LIMIT:
@@ -661,6 +762,12 @@ class Sutro:
 
         input_data, column_name = prepare_input_data(data, column)
         input_data, image_assets = prepare_batch_image_assets(input_data)
+        keyed = self._accepts_submission_keys()
+        if idempotency_key is not None and not keyed:
+            raise ValueError(
+                "This deployment does not accept idempotency_key for these inputs; "
+                "upgrade it first. No job was submitted."
+            )
         for digest, data_uri in image_assets.items():
             uploaded = self.do_request(
                 "POST", "image-assets", max_retries=0, json={"data": data_uri}
@@ -689,6 +796,12 @@ class Sutro:
             payload["image_assets"] = image_assets
         if id_column is not None:
             payload["id_column_name"] = id_column
+        if keyed:
+            # Without a caller's key, one per call still makes this call's
+            # own retries safe.
+            payload["idempotency_key"] = (
+                idempotency_key if idempotency_key is not None else str(uuid.uuid4())
+            )
 
         # There are two gotchas with yaspin:
         # 1. Can't use print while in spinner is running
@@ -703,14 +816,17 @@ class Sutro:
         try:
             with yaspin(SPINNER, text=spinner_text, color=BASE_OUTPUT_COLOR) as spinner:
                 try:
-                    # A 524 does not tell us whether the server created the job.
-                    # Retrying this non-idempotent submission could create duplicates.
-                    response = self.do_request(
-                        "POST",
-                        "batch-inference",
-                        max_retries=0,
-                        json=payload,
-                    )
+                    if keyed:
+                        response = self._submit_batch(payload, spinner.write)
+                    else:
+                        # A 524 does not tell us whether the server created the
+                        # job, and a keyless retry could create a duplicate.
+                        response = self.do_request(
+                            "POST",
+                            "batch-inference",
+                            max_retries=0,
+                            json=payload,
+                        )
                     response_data = response.json()
                 except requests.HTTPError as e:
                     response = e.response
@@ -991,6 +1107,7 @@ class Sutro:
         random_seed_per_input: bool = False,
         truncate_rows: bool = True,
         id_column: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
     ):
         """
         Run inference on the provided data.
@@ -1016,6 +1133,11 @@ class Sutro:
             truncate_rows (bool, optional): If True, any rows that have a token count exceeding the context window length of the selected model will be truncated to the max length that will fit within the context window. Defaults to True.
             id_column (str, optional): ID column to carry into results for
                 HTTP(S) CSV or Parquet download URL inputs. Defaults to None.
+            idempotency_key (str, optional): Your key for this logical job, up to
+                255 letters, digits, ``.``, ``_``, ``:`` or ``-``, such as your own
+                job ID. Submitting the same request with the same key returns the
+                original job instead of creating another. Defaults to a new key per
+                call, which makes this call's own retries safe.
 
         Returns:
             str: The ID of the inference job.
@@ -1046,6 +1168,7 @@ class Sutro:
             name,
             description,
             id_column,
+            idempotency_key,
         )
 
     def run_function(
@@ -1293,13 +1416,18 @@ class Sutro:
                 Only used when tracing is enabled.
             id_column (str, optional): ID column to carry into results for an
                 HTTP(S) CSV or Parquet download URL. Defaults to None.
-            idempotency_key (str, optional): Persisted UUID for retry-safe S3
-                submission. Supply with input_source and a signed HTTPS URL.
+            idempotency_key (str, optional): Your key for this logical job, up to
+                255 letters, digits, ``.``, ``_``, ``:`` or ``-``, such as your own
+                job ID. Submitting the same request with the same key returns the
+                original job instead of creating another. Defaults to a new key per
+                call, which makes this call's own retries safe. With input_source,
+                persist a UUID before the first call.
             input_source (dict, optional): Pinned S3 bucket, key, ETag, size_bytes
-                and optional version_id. Reuse the same identity and request
-                options when retrying; only the signed URL may change.
+                and optional version_id for a signed S3 HTTPS URL. Requires
+                idempotency_key. Reuse the same identity and request options when
+                retrying; only the signed URL may change.
             submission_timeout (float, optional): Seconds to wait for durable
-                input acceptance when idempotency_key is used. Defaults to 300.
+                input acceptance when input_source is used. Defaults to 300.
                 Timeout does not cancel ingestion; retry with the same key.
 
         Returns:
@@ -1308,9 +1436,9 @@ class Sutro:
         is_remote_input = isinstance(data, str) and data.startswith(
             ("https://", "http://")
         )
-        if (idempotency_key is None) != (input_source is None):
-            raise ValueError("idempotency_key and input_source must be supplied together.")
-        if idempotency_key is not None:
+        if input_source is not None and idempotency_key is None:
+            raise ValueError("input_source requires an idempotency_key.")
+        if input_source is not None:
             if not is_remote_input or not data.startswith("https://"):
                 raise ValueError("Idempotent Function batches require a signed S3 HTTPS URL.")
             if dry_run:
@@ -1356,7 +1484,7 @@ class Sutro:
                 "Parquet or CSV file"
             )
 
-        if idempotency_key is not None:
+        if input_source is not None:
             from ._batch import BatchError, _check_capabilities, _submit_with_key
 
             if job_name is not None and len(job_name) > JOB_NAME_CHAR_LIMIT:
@@ -1398,6 +1526,7 @@ class Sutro:
             stay_attached=stay_attached,
             truncate_rows=False,
             id_column=id_column,
+            idempotency_key=idempotency_key,
         )
 
         if (

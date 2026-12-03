@@ -684,8 +684,9 @@ class BatchCliTests(unittest.TestCase):
         self.assertEqual(self.posts()[0]["name"], "named-run")
 
     def test_existing_sdk_rejects_unsupported_idempotent_inputs_before_requests(self):
+        # A key without input_source is an ordinary keyed submission instead.
         for changes in (
-            {"input_source": None}, {"idempotency_key": None},
+            {"idempotency_key": None},
             {"data": [{"text": "hello"}]}, {"dry_run": True},
             {"stay_attached": True}, {"submission_timeout": 0},
             {"submission_timeout": float("inf")}, {"submission_timeout": float("nan")},

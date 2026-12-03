@@ -170,6 +170,10 @@ for input constraints, owner binding, result options and recovery behavior.
 The deployment must support resumable submission.
 
 Python uses the existing `batch_run_function()` → job ID → job methods flow.
+Every submission carries an `idempotency_key` on deployments that support it,
+so the SDK can replay a lost reply without creating a duplicate job; pass your
+own key (for example your scheduler's job ID) to make resubmission after a
+restart safe too.
 For retry-safe S3 submission, pass a persisted `idempotency_key` and pinned
 `input_source` with a signed HTTPS URL. Reuse the same key, owner, source
 identity and request options on retry; only the signed URL may change.

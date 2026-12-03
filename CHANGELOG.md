@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Send an `idempotency_key` with every `infer()` and `batch_run_function()`
+  submission when the deployment advertises `keyed_submission`. A lost or
+  timed-out reply (HTTP 502, 503, 504, 524 or a dropped connection) is replayed
+  with the same key and returns the original job instead of creating a
+  duplicate. An `INGESTING` reply is checked again until the job is known.
+- Accept a caller's `idempotency_key` in `infer()` and `batch_run_function()`
+  for any input, not only pinned S3 URLs. `input_source` still requires one.
+
 ## 0.3.1
 
 - Recognize the `RECOVERING` Batch job status. Clients can keep polling the

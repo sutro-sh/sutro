@@ -3,6 +3,7 @@
 import io
 import json
 import unittest
+import uuid
 from contextlib import ExitStack, redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -116,7 +117,9 @@ class TestAttachedInference(unittest.TestCase):
 
         def request(method, endpoint, **kwargs):
             response = MagicMock(status_code=200)
-            if (method, endpoint) == ("POST", "batch-inference"):
+            if (method, endpoint) == ("GET", "batch-capabilities"):
+                response.json.return_value = {"keyed_submission": 1}
+            elif (method, endpoint) == ("POST", "batch-inference"):
                 response.json.return_value = {"results": "job-123"}
             elif (method, endpoint) == ("GET", "job-status/job-123"):
                 status = self.statuses[0]
@@ -175,9 +178,11 @@ class TestAttachedInference(unittest.TestCase):
         self.assertIn("answer-2", self.stdout.getvalue())
         self.assertEqual(self.request_count("batch-inference"), 1)
         self.assertEqual(self.request_count("job-results"), 1)
-        submission = self.requests.call_args_list[0]
+        capabilities, submission = self.requests.call_args_list[:2]
+        self.assertEqual(capabilities.args, ("GET", "batch-capabilities"))
         self.assertEqual(submission.kwargs["max_retries"], 0)
         self.assertEqual(submission.kwargs["json"]["job_priority"], 0)
+        uuid.UUID(submission.kwargs["json"]["idempotency_key"])
 
     def test_already_succeeded_returns_job_id_and_preview_without_streaming(self):
         self.configure_job(["SUCCEEDED"])
@@ -534,7 +539,7 @@ class TestAttachedInference(unittest.TestCase):
         normal_request = self.requests.side_effect
 
         def timed_out_request(method, endpoint, **kwargs):
-            if "timeout" in kwargs:
+            if endpoint == "job-status/job-123" and "timeout" in kwargs:
                 self.assertEqual(kwargs["timeout"], (5, 5))
                 self.assertEqual(kwargs["max_retries"], 0)
                 self.clock.now += sum(kwargs["timeout"])
@@ -573,7 +578,7 @@ class TestAttachedInference(unittest.TestCase):
         recovery_timeouts = []
 
         def delayed_request(method, endpoint, **kwargs):
-            if "timeout" in kwargs:
+            if endpoint == "job-status/job-123" and "timeout" in kwargs:
                 recovery_timeouts.append(kwargs["timeout"])
                 if len(recovery_timeouts) == 1:
                     self.clock.now += 4
