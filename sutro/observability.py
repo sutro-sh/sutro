@@ -280,7 +280,7 @@ def _traced_run(
 
 
 def _attach_run_metadata(result: dict):
-    """Attach token usage and run ID to the current LangSmith run tree."""
+    """Attach token usage and request ID to the current LangSmith run tree."""
     run_tree = get_current_run_tree()
     if run_tree is None:
         return
@@ -299,6 +299,6 @@ def _attach_run_metadata(result: dict):
             token_usage["total_tokens"] = input_tokens + output_tokens
         run_tree.set(usage_metadata=token_usage)
 
-    run_id = result.get("run_id")
-    if run_id:
-        run_tree.add_metadata({"sutro_run_id": run_id})
+    request_id = result.get("request_id")
+    if request_id:
+        run_tree.add_metadata({"sutro_request_id": request_id})

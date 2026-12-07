@@ -1,7 +1,9 @@
+import functools
 import importlib.metadata
 import ipaddress
 import json
 import os
+import sys
 import tempfile
 from typing import Any, Optional
 from urllib.parse import urlsplit, urlunsplit
@@ -39,12 +41,18 @@ def _tighten_existing_config_permissions() -> None:
         os.chmod(CONFIG_FILE, 0o600)
 
 
+@functools.cache
 def check_version(package_name: str):
+    """Warn once per process, on stderr, when a newer release is on PyPI.
+
+    Every ``Sutro()`` runs this, including the ``import sutro`` singleton, and
+    callers such as coding agents parse CLI JSON from stdout.
+    """
     try:
         # Local version
         local_version = importlib.metadata.version(package_name)
     except importlib.metadata.PackageNotFoundError:
-        print(f"{package_name} is not installed.")
+        print(f"{package_name} is not installed.", file=sys.stderr)
         return
 
     try:
@@ -59,7 +67,10 @@ def check_version(package_name: str):
                 f"but the latest release is {latest_version}. "
                 f"Run `[uv] pip install -U {package_name}` to upgrade."
             )
-            print(to_colored_text(msg, state="callout"))
+            print(
+                to_colored_text(msg, state="callout", stream=sys.stderr),
+                file=sys.stderr,
+            )
     except Exception:
         # Fail silently or log, you don’t want this blocking usage
         pass

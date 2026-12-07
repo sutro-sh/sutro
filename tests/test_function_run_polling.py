@@ -8,10 +8,11 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import anyio
 import httpx
+from langsmith import Client, tracing_context
 import pytest
 import requests
 
@@ -448,6 +449,23 @@ def test_hosted_result_keeps_single_synchronous_request(client):
         assert client.run_function("image-check", "x") == payload
     post.assert_called_once()
     network.assert_not_called()
+
+
+def test_langsmith_trace_records_the_request_id(client, monkeypatch):
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    payload = {
+        "request_id": REQUEST_ID,
+        "output": "ok",
+        "usage": {"input_tokens": 3, "output_tokens": 2},
+    }
+    langsmith = MagicMock(spec=Client)
+    with (
+        patch("requests.post", return_value=response(200, payload)),
+        tracing_context(enabled=True, client=langsmith),
+    ):
+        assert client.run_function("image-check", "x") == payload
+    metadata = langsmith.update_run.call_args.kwargs["extra"]["metadata"]
+    assert metadata["sutro_request_id"] == REQUEST_ID
 
 
 def test_native_timeout_disconnects_real_http_stream_and_cancels(client):

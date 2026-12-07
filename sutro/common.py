@@ -1,6 +1,6 @@
 import os
 import sys
-from typing import Union, List, Literal, Dict, Any, Type, Optional
+from typing import Union, List, Literal, Dict, Any, Type, Optional, TextIO
 
 import pandas as pd
 import polars as pl
@@ -39,9 +39,11 @@ ModelOptions = (
 )
 
 
-# This is how yaspin defines is_jupyter logic
-def is_jupyter() -> bool:
-    return not sys.stdout.isatty()
+def supports_ansi_codes(stream: Optional[TextIO] = None) -> bool:
+    """Whether ``stream`` (stdout by default) is a terminal that renders ANSI
+    colors and links. Jupyter, pipes, files, and agent or CI subprocesses are
+    not, and get plain text."""
+    return (sys.stdout if stream is None else stream).isatty()
 
 
 def make_clickable_link(url, text=None):
@@ -50,7 +52,7 @@ def make_clickable_link(url, text=None):
     Falls back to plain text for terminals that don't support it.
     """
     # Don't need to add the special chars for jupyter notebook
-    if is_jupyter():
+    if not supports_ansi_codes():
         return url
 
     if text is None:
@@ -60,7 +62,7 @@ def make_clickable_link(url, text=None):
 
 # Adding color to text is not supported in Jupyter notebooks and breaks
 # things
-BASE_OUTPUT_COLOR = None if is_jupyter() else "blue"
+BASE_OUTPUT_COLOR = "blue" if supports_ansi_codes() else None
 
 
 def do_dataframe_column_concatenation(
@@ -170,7 +172,9 @@ def normalize_output_schema(
 
 
 def to_colored_text(
-    text: str, state: Optional[Literal["success", "fail", "callout"]] = None
+    text: str,
+    state: Optional[Literal["success", "fail", "callout"]] = None,
+    stream: Optional[TextIO] = None,
 ) -> str:
     """
     Apply color to text based on state.
@@ -179,12 +183,14 @@ def to_colored_text(
         text (str): The text to color
         state (Optional[Literal['success', 'fail']]): The state that determines the color.
             Options: 'success', 'fail', or None (default blue)
+        stream (Optional[TextIO]): Where the text will be written. Defaults to stdout.
 
     Returns:
-        str: Text with appropriate color applied
+        str: Text with appropriate color applied, or unchanged text when
+        ``stream`` is not a terminal
     """
     # If we add color styles to the text like below, it breaks outputting in Jupyter
-    if is_jupyter():
+    if not supports_ansi_codes(stream):
         return text
 
     match state:

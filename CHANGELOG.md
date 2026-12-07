@@ -9,6 +9,12 @@
   duplicate. An `INGESTING` reply is checked again until the job is known.
 - Accept a caller's `idempotency_key` in `infer()` and `batch_run_function()`
   for any input, not only pinned S3 URLs. `input_source` still requires one.
+- Print the upgrade notice on stderr, at most once per process, so commands
+  such as `sutro functions run` keep stdout parseable as JSON. It is colored
+  only when stderr is a terminal.
+- Record a Function run's request ID on its LangSmith trace as
+  `sutro_request_id`. Traces previously had no Sutro ID because the SDK read a
+  `run_id` field that responses never include.
 
 ## 0.3.1
 
