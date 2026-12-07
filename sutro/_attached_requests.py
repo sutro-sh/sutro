@@ -13,6 +13,8 @@ from anyio.from_thread import BlockingPortal
 import httpx
 import requests
 
+from sutro._client_headers import drop_cross_origin_headers
+
 
 MAX_AUXILIARY_RESPONSE_BYTES = 1024 * 1024
 
@@ -152,6 +154,9 @@ async def _download_json(
                         body.extend(chunk)
                     if allow_redirects and response.next_request is not None:
                         request = response.next_request
+                        drop_cross_origin_headers(
+                            request.headers, response.url, request.url
+                        )
                         continue
                     bounded_response = _requests_response(response, bytes(body))
                     _check_deadline(deadline)

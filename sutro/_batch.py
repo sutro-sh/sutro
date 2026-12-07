@@ -5,6 +5,7 @@ URLs. They are saved before submission; only an explicit new run gets a new key.
 """
 
 from contextlib import contextmanager
+import contextvars
 import ctypes
 import hashlib
 import json
@@ -539,8 +540,11 @@ def wait_for_job(fetch_status, job_id, deadline, emit, *, on_status=None, poll_s
 def _watch(client, receipt_path, receipt, deadline, emit):
     job_id = receipt["job_id"]
     stop = threading.Event()
+    # A copy of this context keeps the CLI command's labels on progress requests.
     threading.Thread(
-        target=_progress, args=(client, job_id, deadline, stop, emit), daemon=True
+        target=contextvars.copy_context().run,
+        args=(_progress, client, job_id, deadline, stop, emit),
+        daemon=True,
     ).start()
 
     def fetch_status():

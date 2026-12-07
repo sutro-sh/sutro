@@ -85,6 +85,20 @@ backend as client metadata. Source checkouts without installed package metadata
 report `unknown`. Direct requests to signed object-storage URLs do not receive
 these SDK headers.
 
+The same requests also include an `X-Sutro-Client` header so Sutro can
+understand how the SDK, the CLI and coding agents use it. The header holds
+labels only: whether the request came from the library or the CLI, the CLI
+command or SDK method that started it (such as `functions.run` or
+`batch_run_function`), the name of any detected coding agent, CI system or
+notebook (such as `claude-code`, `github-actions` or `jupyter`), whether the
+terminal is interactive, the Python minor version, the operating system and a
+random session ID generated once per process. It never includes environment
+variable values, file paths, usernames or hostnames. To stop sending it, set
+`SUTRO_CLIENT_CONTEXT=0`; the version and User-Agent headers are unaffected. Each
+request also gets an `X-Request-ID` of the form `request-<uuid>`, which retries
+of that request reuse. Only the deployment receives these three headers: a
+redirect to another origin (a different scheme, host or port) drops them.
+
 You can instead persist both values interactively for future SDK and CLI calls:
 
 ```bash

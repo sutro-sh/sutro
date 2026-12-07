@@ -31,7 +31,11 @@ from sutro.common import (
     BASE_OUTPUT_COLOR,
 )
 from sutro.interfaces import JobStatus
-from sutro._client_headers import sdk_request_headers
+from sutro._client_context import public_method
+from sutro._client_headers import (
+    drop_headers_before_cross_origin_redirect,
+    sdk_request_headers,
+)
 from sutro._attached_requests import (
     MAX_AUXILIARY_RESPONSE_BYTES,
     _requests_response,
@@ -562,16 +566,18 @@ class Sutro:
                         kwargs.get("json"),
                     )
                 return response
+            # A redirect to another origin drops the deployment-only headers.
+            hooks = {"response": drop_headers_before_cross_origin_redirect}
             if method_upper == "GET":
-                return requests.get(url, headers=headers, **kwargs)
+                return requests.get(url, headers=headers, hooks=hooks, **kwargs)
             elif method_upper == "POST":
-                return requests.post(url, headers=headers, **kwargs)
+                return requests.post(url, headers=headers, hooks=hooks, **kwargs)
             elif method_upper == "PUT":
-                return requests.put(url, headers=headers, **kwargs)
+                return requests.put(url, headers=headers, hooks=hooks, **kwargs)
             elif method_upper == "DELETE":
-                return requests.delete(url, headers=headers, **kwargs)
+                return requests.delete(url, headers=headers, hooks=hooks, **kwargs)
             elif method_upper == "PATCH":
-                return requests.patch(url, headers=headers, **kwargs)
+                return requests.patch(url, headers=headers, hooks=hooks, **kwargs)
             else:
                 raise ValueError(f"Unsupported HTTP method: {method}")
 
@@ -1090,6 +1096,7 @@ class Sutro:
             return None
         return None
 
+    @public_method
     def infer(
         self,
         data: Union[List, pd.DataFrame, pl.DataFrame, str],
@@ -1171,6 +1178,7 @@ class Sutro:
             idempotency_key,
         )
 
+    @public_method
     def run_function(
         self,
         name: str,
@@ -1281,9 +1289,12 @@ class Sutro:
             if deadline is None:
                 deadline = started + server_deadline
             poll_url = normalize_api_url(api_url).rstrip("/") + "/" + endpoint
-            headers = sdk_request_headers({"Authorization": f"Key {api_key}"})
             cancellation_attempted = False
             cancellation_requested = False
+
+            def poll_headers():
+                # Each poll and the cancellation is its own request and ID.
+                return sdk_request_headers({"Authorization": f"Key {api_key}"})
 
             def cancel_once():
                 nonlocal cancellation_attempted, cancellation_requested
@@ -1296,7 +1307,7 @@ class Sutro:
                             _function_poll_response,
                             "DELETE",
                             poll_url,
-                            headers,
+                            poll_headers(),
                             time.monotonic() + FUNCTION_RUN_CANCEL_TIMEOUT,
                         )
                         cancellation_requested = cancelled.status_code in (200, 202)
@@ -1314,7 +1325,11 @@ class Sutro:
                             raise requests.Timeout("Function run exceeded its timeout")
                         time.sleep(min(retry_after, remaining))
                         response, payload = portal.call(
-                            _function_poll_response, "GET", poll_url, headers, deadline
+                            _function_poll_response,
+                            "GET",
+                            poll_url,
+                            poll_headers(),
+                            deadline,
                         )
                         if response.status_code == 200:
                             if (
@@ -1361,6 +1376,7 @@ class Sutro:
 
         return FunctionRunResult(payload)
 
+    @public_method
     def batch_run_function(
         self,
         name: str,
@@ -1551,6 +1567,7 @@ class Sutro:
 
         return job_id
 
+    @public_method
     def infer_per_model(
         self,
         data: Union[List, pd.DataFrame, pl.DataFrame, str],
@@ -1659,6 +1676,7 @@ class Sutro:
 
         return job_ids
 
+    @public_method
     def attach(self, job_id):
         """
         Attach to an existing job and stream its progress.
@@ -1825,6 +1843,7 @@ class Sutro:
             postfix=postfix,
         )
 
+    @public_method
     def list_jobs(self):
         """
         List all jobs.
@@ -2028,6 +2047,7 @@ class Sutro:
         response = self.do_request("GET", f"job-status/{job_id}")
         return response.json()["job_status"][job_id]
 
+    @public_method
     def get_job_status(self, job_id: str):
         """
         Get the status of a job by its ID.
@@ -2061,6 +2081,7 @@ class Sutro:
                 print(to_colored_text(e.response.json(), state="fail"))
                 return None
 
+    @public_method
     def get_job_results(
         self,
         job_id: str,
@@ -2377,6 +2398,7 @@ class Sutro:
 
         return results_df
 
+    @public_method
     def results_download_url(
         self,
         job_id: str,
@@ -2461,6 +2483,7 @@ class Sutro:
                 spinner.write(to_colored_text("Invalid results URL response; no download started.", state="fail"))
                 return None
 
+    @public_method
     def download_job_results(
         self,
         job_id: str,
@@ -2710,6 +2733,7 @@ class Sutro:
                 stacklevel=2,
             )
 
+    @public_method
     def cancel_job(self, job_id: str):
         """
         Cancel a job by its ID.
@@ -2737,6 +2761,7 @@ class Sutro:
                 print(to_colored_text(e.response.json(), state="fail"))
                 return None
 
+    @public_method
     def try_authentication(self, api_key: str):
         """
         Validate an API key with the configured Sutro deployment.
@@ -2768,6 +2793,7 @@ class Sutro:
                 )
                 return None
 
+    @public_method
     def get_quotas(self):
         with yaspin(
             SPINNER, text=to_colored_text("Fetching quotas"), color=BASE_OUTPUT_COLOR
@@ -2784,6 +2810,7 @@ class Sutro:
                 print(to_colored_text(f"Error: {e.response.json()}", state="fail"))
                 return None
 
+    @public_method
     def await_job_completion(
         self,
         job_id: str,

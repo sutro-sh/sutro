@@ -5,6 +5,7 @@ import os
 import click
 import requests
 from colorama import Fore, Style
+from sutro._client_context import cli_command
 from sutro.sdk import Sutro
 from sutro.validation import (
     API_KEY_ENV,
@@ -76,7 +77,24 @@ def set_human_readable_dates(datetime_columns, df):
     return df
 
 
-@click.group(invoke_without_command=True)
+class _Command(click.Command):
+    def invoke(self, ctx):
+        # Label this command's API requests with its path, e.g. "functions.run".
+        path, current = [], ctx
+        while current.parent is not None:
+            path.insert(0, current.info_name)
+            current = current.parent
+        with cli_command(".".join(path)):
+            return super().invoke(ctx)
+
+
+class _Group(click.Group):
+    # Commands and groups at every level inherit these classes.
+    command_class = _Command
+    group_class = type
+
+
+@click.group(cls=_Group, invoke_without_command=True)
 @click.pass_context
 def cli(ctx):
     # Configuration commands must remain available before authentication.

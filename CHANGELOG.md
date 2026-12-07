@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Send an `X-Sutro-Client` header on Sutro API requests with usage labels: the
+  library or CLI surface, the CLI command or SDK method, any detected coding
+  agent, CI system or notebook, whether the session is interactive, the Python
+  minor version, the OS and a random per-process session ID. It never includes
+  environment variable values, paths, usernames or hostnames. Set
+  `SUTRO_CLIENT_CONTEXT=0` to turn it off.
+- Send an `X-Request-ID` with each Sutro API request unless the caller supplies
+  one. Retries of a request reuse its ID; each Function poll gets its own.
+- Send `X-Sutro-SDK-Version`, `X-Sutro-Client` and `X-Request-ID` only to the
+  deployment. A redirect to another origin (scheme, host or port) now drops
+  them; same-origin redirects keep them.
 - Send an `idempotency_key` with every `infer()` and `batch_run_function()`
   submission when the deployment advertises `keyed_submission`. A lost or
   timed-out reply (HTTP 502, 503, 504, 524 or a dropped connection) is replayed
