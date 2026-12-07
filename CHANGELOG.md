@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Send an `X-Sutro-Client` header on Sutro API requests with usage labels: the
   library or CLI surface, the CLI command or SDK method, any detected coding
