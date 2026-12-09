@@ -700,7 +700,7 @@ class TestDeploymentRequestRouting(unittest.TestCase):
         self.assertEqual(request_headers["Authorization"], "Key sk_deployment_key")
         self.assertEqual(payload["model"], "sutro-lead-strength-from-jds-v2")
         self.assertEqual(payload["inputs"], df.to_dicts())
-        self.assertEqual(payload["job_priority"], 0)
+        self.assertEqual(payload["job_priority"], 1)
         self.assertFalse(payload["truncate_rows"])
         self.assertEqual(
             get.call_args.args[0],

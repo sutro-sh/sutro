@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Default `job_priority` to 1 in `infer()`, `infer_per_model()` and
+  `batch_run_function()`. Jobs that do not choose a priority now run as
+  priority 1 and `infer()` returns once the job is submitted. Pass
+  `job_priority=0` for priority 0; those jobs still stream progress by default.
+
 ## 0.4.0
 
 - Send an `X-Sutro-Client` header on Sutro API requests with usage labels: the

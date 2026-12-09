@@ -1105,7 +1105,7 @@ class Sutro:
         description: Optional[str] = None,
         column: Union[str, List[str]] = None,
         output_column: str = "inference_result",
-        job_priority: int = 0,
+        job_priority: int = 1,
         output_schema: Union[Dict[str, Any], Type[BaseModel]] = None,
         sampling_params: dict = None,
         system_prompt: str = None,
@@ -1129,13 +1129,13 @@ class Sutro:
             description (str, optional): A job description for experiment/metadata tracking purposes. Defaults to None.
             column (Union[str, List[str]], optional): The column name to use for inference. Required if data is a DataFrame or file path. If a list is supplied, it will concatenate the columns of the list into a single column, accepting separator strings.
             output_column (str, optional): The column name to store the inference results in if the input is a DataFrame. Defaults to "inference_result".
-            job_priority (int, optional): The priority of the job. Defaults to 0.
+            job_priority (int, optional): The priority of the job. Defaults to 1.
             output_schema (Union[Dict[str, Any], BaseModel], optional): A structured schema for the output.
                 Can be either a dictionary representing a JSON schema or a class that inherits from Pydantic BaseModel. Defaults to None.
             sampling_params: (dict, optional): The sampling parameters to use at generation time, ie temperature, top_p etc.
             system_prompt (str, optional): A system prompt to add to all inputs. This allows you to define the behavior of the model. Defaults to None.
             dry_run (bool, optional): If True, the method will return cost estimates instead of running inference. Defaults to False.
-            stay_attached (bool, optional): If True, the method will stay attached to the job until it is complete. Defaults to True for prototyping jobs, False otherwise.
+            stay_attached (bool, optional): If True, the method will stay attached to the job until it is complete. Defaults to True for priority 0 jobs, False otherwise.
             random_seed_per_input (bool, optional): If True, the method will use a different random seed for each input. Defaults to False.
             truncate_rows (bool, optional): If True, any rows that have a token count exceeding the context window length of the selected model will be truncated to the max length that will fit within the context window. Defaults to True.
             id_column (str, optional): ID column to carry into results for
@@ -1150,7 +1150,7 @@ class Sutro:
             str: The ID of the inference job.
 
         """
-        # Default stay_attached to True for prototyping jobs (priority 0)
+        # Default stay_attached to True only for priority 0 jobs
         if stay_attached is None:
             stay_attached = job_priority == 0
 
@@ -1381,7 +1381,7 @@ class Sutro:
         self,
         name: str,
         data: Union[List[dict], pl.DataFrame, pd.DataFrame, str],
-        job_priority: int | None = 0,
+        job_priority: int | None = 1,
         output_column: str = "inference_result",
         dry_run: bool = False,
         stay_attached: bool = False,
@@ -1399,7 +1399,7 @@ class Sutro:
         Run a Sutro Function on a large table, dataframe, or file using batch processing.
 
         This is a convenience method for running batch inference with Functions.
-        The job priority defaults to 0 and can be changed with ``job_priority``.
+        The job priority defaults to 1 and can be changed with ``job_priority``.
 
         Automatically traces to LangSmith when LANGSMITH_TRACING=true is set, not a dry run and stay_attached=False.
         A parent trace is created at job submission time, and child traces (one per row) are added when results
@@ -1576,7 +1576,7 @@ class Sutro:
         descriptions: List[str] = None,
         column: Union[str, List[str]] = None,
         output_column: str = "inference_result",
-        job_priority: int = 0,
+        job_priority: int = 1,
         output_schema: Union[Dict[str, Any], Type[BaseModel]] = None,
         sampling_params: dict = None,
         system_prompt: str = None,
@@ -1597,13 +1597,13 @@ class Sutro:
             descriptions (Union[str, List[str]], optional): A job description for experiment/metadata tracking purposes. If using a list of models, you must pass a list of descriptions with length equal to the number of models, or None. Defaults to None.
             column (Union[str, List[str]], optional): The column name to use for inference. Required if data is a DataFrame or file path. If a list is supplied, it will concatenate the columns of the list into a single column, accepting separator strings.
             output_column (str, optional): The column name to store the inference job_ids in if the input is a DataFrame. Defaults to "inference_result".
-            job_priority (int, optional): The priority of the job. Defaults to 0.
+            job_priority (int, optional): The priority of the job. Defaults to 1.
             output_schema (Union[Dict[str, Any], BaseModel], optional): A structured schema for the output.
                 Can be either a dictionary representing a JSON schema or a class that inherits from Pydantic BaseModel. Defaults to None.
             sampling_params: (dict, optional): The sampling parameters to use at generation time, ie temperature, top_p etc.
             system_prompt (str, optional): A system prompt to add to all inputs. This allows you to define the behavior of the model. Defaults to None.
             dry_run (bool, optional): If True, the method will return cost estimates instead of running inference. Defaults to False.
-            stay_attached (bool, optional): If True, the method will stay attached to the job until it is complete. Defaults to True for prototyping jobs, False otherwise.
+            stay_attached (bool, optional): If True, the method will stay attached to the job until it is complete. Defaults to True for priority 0 jobs, False otherwise.
             random_seed_per_input (bool, optional): If True, the method will use a different random seed for each input. Defaults to False.
             truncate_rows (bool, optional): If True, any rows that have a token count exceeding the context window length of the selected model will be truncated to the max length that will fit within the context window. Defaults to True.
             id_column (str, optional): ID column to carry into results for

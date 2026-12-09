@@ -669,7 +669,7 @@ class BatchCliTests(unittest.TestCase):
         self.assertEqual(list(self.directory.iterdir()), [])
         self._source_identity.assert_not_called()
         self._signed_input.assert_not_called()
-        self.assertEqual(self.posts()[0]["job_priority"], 0)
+        self.assertEqual(self.posts()[0]["job_priority"], 1)
 
     def test_existing_sdk_submission_waits_for_ingestion_only(self):
         self.client.post_mode = "ingesting"
@@ -734,7 +734,7 @@ class BatchCliTests(unittest.TestCase):
         self.assertEqual(self.submit_sdk(), JOB)
         self.assertEqual(self.submit_sdk(data="https://s3.invalid/source.jsonl?signature=fresh"), JOB)
         for changes in (
-            {"name": "different-function"}, {"job_priority": 1},
+            {"name": "different-function"}, {"job_priority": 0},
             {"input_source": {**SOURCE, "etag": '"changed"'}},
             {"id_column": "different-id"}, {"job_name": "different-name"},
         ):
@@ -810,7 +810,7 @@ class LocalHttpSmokeTests(unittest.TestCase):
                 self.assertIsNone(client.batch_run_function(**{**options, "name": "different-function"}))
                 download.assert_not_called()
             self.assertEqual(len(contracts), 1)
-            self.assertEqual(contracts[key]["job_priority"], 0)
+            self.assertEqual(contracts[key]["job_priority"], 1)
             self.assertEqual(contracts[key]["id_column_name"], "record_id")
             self.assertEqual(sum(method == "POST" for method, _ in calls), 4)
             self.assertFalse(any(path.startswith("/v1/job-status") for _, path in calls))

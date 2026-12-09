@@ -170,10 +170,13 @@ class TestAttachedInference(unittest.TestCase):
     def messages(self):
         return "\n".join(call.args[0] for call in self.spinner.write.call_args_list)
 
+    def infer(self, data, **kwargs):
+        return self.client.infer(data, job_priority=0, **kwargs)
+
     def assert_success(self, data=None, **kwargs):
         if data is None:
             data = ["prompt-1", "prompt-2"]
-        self.assertEqual(self.client.infer(data, **kwargs), "job-123")
+        self.assertEqual(self.infer(data, **kwargs), "job-123")
         self.assertIn("answer-1", self.stdout.getvalue())
         self.assertIn("answer-2", self.stdout.getvalue())
         self.assertEqual(self.request_count("batch-inference"), 1)
@@ -259,7 +262,7 @@ class TestAttachedInference(unittest.TestCase):
             ]
         )
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(self.request_count("job-status/job-123"), 3)
         self.assertEqual(self.request_count("job-results"), 0)
@@ -285,7 +288,7 @@ class TestAttachedInference(unittest.TestCase):
             failure_reason={"message": "Finalization failed"},
         )
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(self.request_count("job-status/job-123"), 2)
         self.assertEqual(self.request_count("job-results"), 0)
@@ -299,7 +302,7 @@ class TestAttachedInference(unittest.TestCase):
             events=[{"update_type": "progress", "result": 2}],
         )
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(self.request_count("job-status/job-123"), 2)
         self.assertEqual(self.request_count("job-results"), 0)
@@ -313,7 +316,7 @@ class TestAttachedInference(unittest.TestCase):
         )
 
         with patch("sutro.sdk.ATTACHED_JOB_COMPLETION_TIMEOUT", 12):
-            self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+            self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(self.request_count("job-status/job-123"), 4)
         self.assertEqual(self.request_count("job-results"), 0)
@@ -377,7 +380,7 @@ class TestAttachedInference(unittest.TestCase):
                 )
                 sleeps_before = len(self.clock.sleeps)
 
-                self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+                self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
                 self.assertEqual(self.request_count("job-status/job-123"), 4)
                 self.assertEqual(self.request_count("job-results"), 0)
@@ -394,7 +397,7 @@ class TestAttachedInference(unittest.TestCase):
             events=[{"update_type": "progress", "result": 2}],
         )
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(self.request_count("job-status/job-123"), 3)
         self.assertEqual(self.request_count("job-results"), 0)
@@ -411,7 +414,7 @@ class TestAttachedInference(unittest.TestCase):
         )
 
         with patch("sutro.sdk.time.sleep", side_effect=KeyboardInterrupt):
-            self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+            self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(self.request_count("job-status/job-123"), 2)
         self.assertEqual(self.request_count("job-results"), 0)
@@ -440,7 +443,7 @@ class TestAttachedInference(unittest.TestCase):
                     [{"update_type": "heartbeat"}]
                 )
 
-                self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+                self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
                 self.assertEqual(self.request_count("job-status/job-123"), 2)
                 self.assertEqual(self.request_count("job-results"), 0)
@@ -471,7 +474,7 @@ class TestAttachedInference(unittest.TestCase):
         self.configure_job(["RUNNING"])
 
         with patch("sutro.sdk.ATTACHED_JOB_COMPLETION_TIMEOUT", 10):
-            self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+            self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(self.request_count("job-status/job-123"), 3)
         self.assertEqual(self.request_count("/stream-job-progress/job-123"), 1)
@@ -500,7 +503,7 @@ class TestAttachedInference(unittest.TestCase):
         self.configure_job(["RUNNING"])
 
         with patch("sutro.sdk.ATTACHED_JOB_COMPLETION_TIMEOUT", 12):
-            self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+            self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         recovery_calls = [
             call for call in self.requests.call_args_list
@@ -549,7 +552,7 @@ class TestAttachedInference(unittest.TestCase):
         self.requests.side_effect = timed_out_request
 
         with patch("sutro.sdk.ATTACHED_JOB_COMPLETION_TIMEOUT", 10):
-            self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+            self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(self.request_count("job-status/job-123"), 2)
         self.assertEqual(self.request_count("job-results"), 0)
@@ -590,7 +593,7 @@ class TestAttachedInference(unittest.TestCase):
         self.requests.side_effect = delayed_request
 
         with patch("sutro.sdk.ATTACHED_JOB_COMPLETION_TIMEOUT", 12):
-            self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+            self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(recovery_timeouts, [(6, 6), (1.5, 1.5)])
         self.assertEqual(self.clock.now, 12)
@@ -638,7 +641,7 @@ class TestAttachedInference(unittest.TestCase):
                     )
                     self.replace_auxiliary_status_response({})
 
-                    self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+                    self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
                     self.assertEqual(self.request_count("job-status/job-123"), 3)
                     self.assertEqual(self.request_count("batch-inference"), 1)
@@ -657,7 +660,7 @@ class TestAttachedInference(unittest.TestCase):
                 sleeps_before = len(self.clock.sleeps)
 
                 with patch("sutro.sdk.ATTACHED_JOB_COMPLETION_TIMEOUT", 12):
-                    self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+                    self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
                 self.assertEqual(self.clock.now - start_time, 12)
                 self.assertEqual(self.clock.sleeps[sleeps_before:], [5, 5, 2])
@@ -669,7 +672,7 @@ class TestAttachedInference(unittest.TestCase):
     def test_failed_without_details_returns_none_without_crashing(self):
         self.configure_job(["FAILED"])
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertIn("No failure details available", self.messages())
         self.assertEqual(self.request_count("job-status/job-123"), 1)
@@ -680,21 +683,21 @@ class TestAttachedInference(unittest.TestCase):
     def test_failure_details_without_message_are_safe(self):
         self.configure_job(["FAILED"], failure_reason={"code": "quota_exceeded"})
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertIn("No failure details available", self.messages())
 
     def test_failure_message_is_preserved(self):
         self.configure_job(["FAILED"], failure_reason={"message": "Quota exceeded"})
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertIn("Failure reason: Quota exceeded", self.messages())
 
     def test_cancelled_without_failure_details_does_not_fetch_them(self):
         self.configure_job(["CANCELLED"])
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertIn("Job has been cancelled", self.messages())
         self.assertEqual(self.request_count("job-status/job-123"), 1)
@@ -705,7 +708,7 @@ class TestAttachedInference(unittest.TestCase):
     def test_wait_timeout_without_failure_reason_returns_none(self):
         self.configure_job(["PENDING"])
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(self.clock.now, 7200)
         self.assertEqual(self.request_count("job-status/job-123"), 1440)
@@ -736,7 +739,7 @@ class TestAttachedInference(unittest.TestCase):
     def test_failed_job_after_stream_does_not_fetch_results(self):
         self.configure_job(["RUNNING", "FAILED"])
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(self.request_count("job-status/job-123"), 2)
         self.assertEqual(self.request_count("/stream-job-progress/job-123"), 1)
@@ -747,7 +750,7 @@ class TestAttachedInference(unittest.TestCase):
     def test_cancelled_job_after_stream_does_not_fetch_results(self):
         self.configure_job(["RUNNING", "CANCELLED"])
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(self.request_count("job-status/job-123"), 2)
         self.assertEqual(self.request_count("/stream-job-progress/job-123"), 1)
@@ -762,7 +765,7 @@ class TestAttachedInference(unittest.TestCase):
             failure_reason={"message": "Worker failed during finalization"},
         )
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertIn("Failure reason: Worker failed during finalization", self.messages())
         self.assertEqual(self.request_count("jobs/job-123"), 1)
@@ -772,7 +775,7 @@ class TestAttachedInference(unittest.TestCase):
             ["RUNNING", "FAILED"], failure_reason={"message": "Out of memory"}
         )
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertIn("Failure reason: Out of memory", self.messages())
         self.assertEqual(self.request_count("jobs/job-123"), 1)
@@ -780,7 +783,7 @@ class TestAttachedInference(unittest.TestCase):
     def test_missing_message_after_stream_uses_safe_fallback(self):
         self.configure_job(["RUNNING", "FAILED"], failure_reason={"code": "worker_error"})
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertIn("No failure details available", self.messages())
 
@@ -795,7 +798,7 @@ class TestAttachedInference(unittest.TestCase):
 
         self.requests.side_effect = timed_out_details
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertIn("No failure details available", self.messages())
         self.assertEqual(self.request_count("job-results"), 0)
@@ -812,7 +815,7 @@ class TestAttachedInference(unittest.TestCase):
                     statuses, events=events, failure_reason={"message": "Worker failed"}
                 )
 
-                self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+                self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
                 details_call = next(
                     call for call in self.requests.call_args_list
@@ -852,7 +855,7 @@ class TestAttachedInference(unittest.TestCase):
                     self.requests.side_effect = failed_details
                     sleeps_before = len(self.clock.sleeps)
 
-                    self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+                    self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
                     self.assertIn("No failure details available", self.messages())
                     self.assertEqual(self.request_count("jobs/job-123"), 1)
@@ -874,7 +877,7 @@ class TestAttachedInference(unittest.TestCase):
 
                 self.requests.side_effect = malformed_details
 
-                self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+                self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
                 self.assertIn("No failure details available", self.messages())
 
@@ -945,7 +948,7 @@ class TestAttachedInference(unittest.TestCase):
         )
 
         with patch("sutro.sdk.ATTACHED_JOB_COMPLETION_TIMEOUT", 15):
-            self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+            self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(self.request_count("job-status/job-123"), 4)
         self.assertEqual(self.request_count("/stream-job-progress/job-123"), 1)
@@ -968,7 +971,7 @@ class TestAttachedInference(unittest.TestCase):
                     self.configure_job(["RUNNING", error], events=events)
 
                     with self.assertRaises(type(error)) as raised:
-                        self.client.infer(["prompt-1", "prompt-2"])
+                        self.infer(["prompt-1", "prompt-2"])
 
                     self.assertIs(raised.exception, error)
                     self.assertEqual(self.request_count("job-status/job-123"), 2)
@@ -981,7 +984,7 @@ class TestAttachedInference(unittest.TestCase):
             [{"update_type": "heartbeat"}]
         )
 
-        self.assertIsNone(self.client.infer(["prompt-1", "prompt-2"]))
+        self.assertIsNone(self.infer(["prompt-1", "prompt-2"]))
 
         self.assertEqual(self.request_count("job-status/job-123"), 2)
         self.assertEqual(self.request_count("job-results"), 0)

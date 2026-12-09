@@ -238,7 +238,7 @@ results = so.await_job_completion(job_id)
 print(results)
 ```
 
-`infer()` returns a job ID. Priority 0 jobs are the default and are meant for prototyping; if you omit `stay_attached=False`, the SDK streams progress and prints a result preview in your terminal.
+`infer()` returns a job ID. Jobs default to priority 1 and return once submitted. For priority 0 jobs, or with `stay_attached=True`, the SDK streams progress and prints a result preview in your terminal.
 
 ![Prototyping Job Result](./assets/terminal-4.png)
 
@@ -283,8 +283,8 @@ downloads with inputs can still time out until those clients upgrade.
 
 Sutro supports two Batch priorities today:
 
-- `job_priority=0`: prototyping jobs for smaller runs and fast iteration
-- `job_priority=1`: production jobs for larger workloads and higher quotas
+- `job_priority=1` (the default): production jobs with a 24-hour completion target
+- `job_priority=0`: jobs with a 3-hour completion target, at a higher GPU-hour rate
 
 Before running a large job, use `dry_run=True` to create an estimate job. The SDK waits for and prints the estimate, then returns its job ID. This does not launch the full workload; sufficiently large priority-1 estimates measure inference time on a small sample and extrapolate the charge at the job's saved hourly rate.
 
