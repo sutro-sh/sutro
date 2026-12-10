@@ -865,17 +865,7 @@ class Sutro:
                             )
                         )
                         spinner.stop()
-                        self.await_job_completion(
-                            job_id, obtain_results=False, is_cost_estimate=True
-                        )
-                        cost_estimate = self._get_job_cost_estimate(job_id)
-                        spinner.write(
-                            to_colored_text(
-                                f"✔ Cost estimates retrieved for job {job_id}: ${cost_estimate}",
-                                state="success",
-                            )
-                        )
-                        return job_id
+                        return self._await_cost_estimate(job_id, spinner)
                     else:
                         name_text = f" and name {name}" if name is not None else ""
                         spinner.write(
@@ -1881,16 +1871,6 @@ class Sutro:
         except requests.HTTPError:
             return None
 
-    def _get_job_cost_estimate(self, job_id: str):
-        """
-        Get the cost estimate for a job.
-        """
-        job = self._fetch_job(job_id)
-        if not job:
-            return None
-
-        return job.get("cost_estimate")
-
     def _get_failure_reason(self, job_id: str):
         """
         Get the failure reason for a job.
@@ -1899,6 +1879,70 @@ class Sutro:
         if not job:
             return None
         return job.get("failure_reason")
+
+    def _await_cost_estimate(self, job_id, spinner):
+        """Wait for a dry run's estimate job and report its estimate.
+
+        Every outcome, detaching included, returns the job ID: it is how a
+        caller reads a late estimate or a failure.
+        """
+        try:
+            self.await_job_completion(
+                job_id, obtain_results=False, is_cost_estimate=True
+            )
+        except KeyboardInterrupt:
+            spinner.write(to_colored_text(f"Detached from estimate job {job_id}."))
+            return job_id
+        later = (
+            f"Its `cost_estimate` field (`GET /jobs/{job_id}`) holds the estimate "
+            "once the job succeeds."
+        )
+        try:
+            job = self._request_attached_job_json(
+                f"jobs/{job_id}", ATTACHED_JOB_LOOKUP_REQUEST_TIMEOUT
+            )["job"]
+            status = job["status"]
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            spinner.write(
+                to_colored_text(
+                    f"Could not retrieve the cost estimate for job {job_id}. {later}",
+                    state="fail",
+                )
+            )
+            return job_id
+        # A running job can already hold a provisional estimate; only a
+        # succeeded job's estimate is final. Failures keep their detailed
+        # status here, such as FAILED_NO_RESOURCE.
+        if status == JobStatus.SUCCEEDED and job.get("cost_estimate") is not None:
+            spinner.write(
+                to_colored_text(
+                    f"✔ Cost estimates retrieved for job {job_id}: "
+                    f"${job['cost_estimate']}",
+                    state="success",
+                )
+            )
+        elif status.startswith(JobStatus.FAILED) or status == JobStatus.CANCELLED:
+            self._report_attached_job_failure(
+                job_id,
+                JobStatus.CANCELLED if status == JobStatus.CANCELLED else JobStatus.FAILED,
+                spinner,
+            )
+        elif status == JobStatus.SUCCEEDED:
+            spinner.write(
+                to_colored_text(
+                    f"Job {job_id} succeeded, but the deployment returned no cost "
+                    "estimate.",
+                    state="fail",
+                )
+            )
+        else:
+            spinner.write(
+                to_colored_text(
+                    f"The cost estimate for job {job_id} is not ready yet. {later}",
+                    state="fail",
+                )
+            )
+        return job_id
 
     def _report_attached_job_failure(self, job_id, status, spinner):
         """Report the same terminal failure details before and after streaming."""

@@ -14,6 +14,8 @@
   the priority 1 completion target.
 - `batch_run_function()` takes `job_priority: int`; `None` is no longer
   accepted.
+- `dry_run` no longer prints `$None` when no estimate is available, and always
+  returns the job ID.
 - Upgrading: a job submitted by 0.4.0 or earlier with your own
   `idempotency_key` and no priority was priority 0. Repeating that call with
   this SDK sends priority 1 and is rejected as a different request; pass

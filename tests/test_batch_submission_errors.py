@@ -364,3 +364,105 @@ def test_resumable_batch_explains_policy_and_preserves_submission_key(
     assert "Check deployment access permissions" not in str(error.value)
     assert body["idempotency_key"] == key
     post.assert_called_once()
+
+
+def run_estimate(client, monkeypatch, status, job, job_priority=1):
+    """A dry run whose estimate job polls as `status`, then reads as `job` (or
+    raises it) from the bounded job lookup."""
+    accepted = response(200, b'{"results":"job-synthetic"}', "application/json")
+    monkeypatch.setattr("requests.post", Mock(return_value=accepted))
+    replies = {
+        "/batch-capabilities": (404, {"detail": "Not Found"}),
+        "/job-status/job-synthetic": (200, {"job_status": {"job-synthetic": status}}),
+    }
+
+    def get(url, **kwargs):
+        (code, body), = (reply for path, reply in replies.items() if url.endswith(path))
+        return response(code, json.dumps(body).encode(), "application/json")
+
+    def lookup(*_args):
+        if isinstance(job, Exception):
+            raise job
+        return {"job": job}
+
+    monkeypatch.setattr("requests.get", get)
+    monkeypatch.setattr(client, "_request_attached_job_json", lookup)
+    return client.infer(["prompt"], dry_run=True, job_priority=job_priority)
+
+
+def test_dry_run_announces_a_finished_estimate(client, monkeypatch, capsys):
+    job = {"status": "SUCCEEDED", "cost_estimate": "0.4028"}
+
+    assert run_estimate(client, monkeypatch, "SUCCEEDED", job) == "job-synthetic"
+    assert (
+        "Cost estimates retrieved for job job-synthetic: $0.4028"
+        in capsys.readouterr().out
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "job", "reported"),
+    [
+        # A running job can already hold a provisional estimate.
+        ("RUNNING", {"status": "RUNNING", "cost_estimate": "0.12"}, "is not ready yet"),
+        (
+            "FAILED",
+            {
+                "status": "FAILED",
+                "cost_estimate": "0.12",
+                "failure_reason": {"message": "Sample failed"},
+            },
+            "Failure reason: Sample failed",
+        ),
+        # Job detail keeps the failure's own status; polling saw FAILED.
+        (
+            "FAILED",
+            {
+                "status": "FAILED_NO_RESOURCE",
+                "cost_estimate": None,
+                "failure_reason": {"message": "No GPUs"},
+            },
+            "Failure reason: No GPUs",
+        ),
+        ("CANCELLED", {"status": "CANCELLED", "cost_estimate": None}, "cancelled"),
+        (
+            "SUCCEEDED",
+            requests.ConnectionError("unreachable"),
+            "Could not retrieve the cost estimate",
+        ),
+        (
+            "SUCCEEDED",
+            {"status": "SUCCEEDED", "cost_estimate": None},
+            "returned no cost estimate",
+        ),
+    ],
+)
+def test_dry_run_announces_no_unfinished_or_missing_estimate(
+    client, monkeypatch, capsys, status, job, reported
+):
+    clock = [0.0]
+    monkeypatch.setattr("sutro.sdk.time.monotonic", lambda: clock[0])
+    # A poll of a running job outlasts the 24-hour wait.
+    monkeypatch.setattr(
+        "sutro.sdk.time.sleep", lambda _: clock.__setitem__(0, clock[0] + 86400)
+    )
+
+    assert run_estimate(client, monkeypatch, status, job) == "job-synthetic"
+    output = capsys.readouterr().out
+    assert reported in output
+    assert "Cost estimates retrieved" not in output
+    assert "$None" not in output and "$0.12" not in output
+    assert "not ready yet" not in output or status == "RUNNING"
+
+
+@pytest.mark.parametrize("job_priority", [0, 1])
+def test_detaching_from_a_dry_run_returns_its_job_id(client, monkeypatch, job_priority):
+    def interrupt(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(client, "await_job_completion", interrupt)
+    # Detaching never falls through to an attached full job's wait.
+    monkeypatch.setattr(client, "_await_job_start", Mock(side_effect=AssertionError))
+    job = {"status": "RUNNING", "cost_estimate": None}
+
+    assert run_estimate(client, monkeypatch, "RUNNING", job, job_priority) == "job-synthetic"
