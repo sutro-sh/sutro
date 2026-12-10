@@ -1381,7 +1381,7 @@ class Sutro:
         self,
         name: str,
         data: Union[List[dict], pl.DataFrame, pd.DataFrame, str],
-        job_priority: int | None = 1,
+        job_priority: int = 1,
         output_column: str = "inference_result",
         dry_run: bool = False,
         stay_attached: bool = False,
@@ -1603,7 +1603,6 @@ class Sutro:
             sampling_params: (dict, optional): The sampling parameters to use at generation time, ie temperature, top_p etc.
             system_prompt (str, optional): A system prompt to add to all inputs. This allows you to define the behavior of the model. Defaults to None.
             dry_run (bool, optional): If True, the method will return cost estimates instead of running inference. Defaults to False.
-            stay_attached (bool, optional): If True, the method will stay attached to the job until it is complete. Defaults to True for priority 0 jobs, False otherwise.
             random_seed_per_input (bool, optional): If True, the method will use a different random seed for each input. Defaults to False.
             truncate_rows (bool, optional): If True, any rows that have a token count exceeding the context window length of the selected model will be truncated to the max length that will fit within the context window. Defaults to True.
             id_column (str, optional): ID column to carry into results for
@@ -2814,7 +2813,7 @@ class Sutro:
     def await_job_completion(
         self,
         job_id: str,
-        timeout: Optional[int] = 7200,
+        timeout: Optional[int] = 86400,
         obtain_results: bool = True,
         output_column: str = "inference_result",
         is_cost_estimate: bool = False,
@@ -2828,7 +2827,7 @@ class Sutro:
 
         Args:
             job_id (str): The ID of the job to await.
-            timeout (Optional[int]): The max time in seconds the function should wait for job results for. Default is 7200 (2 hours).
+            timeout (Optional[int]): The max time in seconds the function should wait for job results for. Default is 86400 (24 hours, the priority 1 completion target).
             unwrap_reasoning (bool): Pass True to flatten legacy reasoning envelopes when retrieving results.
 
         Returns:

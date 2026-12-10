@@ -137,6 +137,21 @@ def test_successful_json_submission_returns_the_original_job(client, monkeypatch
     post.assert_called_once()
 
 
+def test_unspecified_priority_submits_priority_1_without_waiting(client, monkeypatch):
+    accepted = response(200, b'{"results":"job-synthetic"}', "application/json")
+    post = Mock(return_value=accepted)
+    monkeypatch.setattr("requests.post", post)
+
+    # The fixture answers only batch-capabilities, so a status poll, stream or
+    # results request would fail here.
+    assert client.infer(["prompt"]) == "job-synthetic"
+    assert client.batch_run_function("image-function", [{"question": "Describe"}]) == "job-synthetic"
+    assert client.infer_per_model(["prompt"], models=["gemma-4-26b-a4b-it", "gemma-4-31b-it"]) == [
+        "job-synthetic", "job-synthetic",
+    ]
+    assert [call.kwargs["json"]["job_priority"] for call in post.call_args_list] == [1, 1, 1, 1]
+
+
 def submitted_keys(post):
     return [call.kwargs["json"]["idempotency_key"] for call in post.call_args_list]
 

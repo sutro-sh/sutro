@@ -4,8 +4,21 @@
 
 - Default `job_priority` to 1 in `infer()`, `infer_per_model()` and
   `batch_run_function()`. Jobs that do not choose a priority now run as
-  priority 1 and `infer()` returns once the job is submitted. Pass
-  `job_priority=0` for priority 0; those jobs still stream progress by default.
+  priority 1, the default production tier.
+- `infer()` stays attached by default only for priority 0, so a plain
+  `infer()` call now returns the job ID once the job is submitted. To keep
+  streaming progress and, for a pandas DataFrame, filling `output_column` in
+  place, pass `stay_attached=True`. `infer_per_model()` and
+  `batch_run_function()` never attach by default.
+- `await_job_completion()` now waits up to 24 hours by default (was 2 hours),
+  the priority 1 completion target.
+- `batch_run_function()` takes `job_priority: int`; `None` is no longer
+  accepted.
+- Upgrading: a job submitted by 0.4.0 or earlier with your own
+  `idempotency_key` and no priority was priority 0. Repeating that call with
+  this SDK sends priority 1 and is rejected as a different request; pass
+  `job_priority=0` to recover the original job. Store the priority with your
+  key to make retries independent of SDK defaults.
 
 ## 0.4.0
 

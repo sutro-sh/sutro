@@ -238,7 +238,7 @@ results = so.await_job_completion(job_id)
 print(results)
 ```
 
-`infer()` returns a job ID. Jobs default to priority 1 and return once submitted. For priority 0 jobs, or with `stay_attached=True`, the SDK streams progress and prints a result preview in your terminal.
+`infer()` returns a job ID. From SDK 0.5.0, jobs default to priority 1 and `infer()` returns once submitted (0.4.0 and earlier default to priority 0 and wait). For priority 0 jobs, or with `stay_attached=True`, the SDK streams progress, prints a result preview in your terminal and, for a pandas DataFrame, fills `output_column` in place.
 
 ![Prototyping Job Result](./assets/terminal-4.png)
 
