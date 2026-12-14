@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - Default `job_priority` to 1 in `infer()`, `infer_per_model()` and
   `batch_run_function()`. Jobs that do not choose a priority now run as
