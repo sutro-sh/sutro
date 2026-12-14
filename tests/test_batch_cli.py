@@ -356,12 +356,15 @@ class BatchCliTests(unittest.TestCase):
         )
 
     def test_terminal_and_partial_jobs_stop_without_download_or_resubmission(self):
-        for status in ("CANCELLED", "EXPIRED", "PARTIALLY_SUCCEEDED"):
+        for status in ("CANCELLED", "EXPIRED", "PARTIALLY_SUCCEEDED", "PARTIAL"):
             with self.subTest(status=status):
                 self.client.statuses = [status]
                 with patch.object(batch, "_pause", side_effect=AssertionError("terminal job polled")):
-                    with self.assertRaisesRegex(batch.BatchError, f"Job {status}"):
+                    with self.assertRaisesRegex(batch.BatchError, f"Job {status}") as error:
                         self.run_batch()
+                if status == "PARTIAL":
+                    self.assertIn("isolated", str(error.exception))
+                    self.assertIn(f"sutro jobs results {JOB} --allow-partial", str(error.exception))
                 self.assertEqual(self.receipt()["status"], status)
                 self.assertFalse(self.client.downloads)
         self.assertEqual(len(self.posts()), 1)

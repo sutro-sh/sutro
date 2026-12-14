@@ -557,6 +557,11 @@ def _watch(client, receipt_path, receipt, deadline, emit):
 
     try:
         status = wait_for_job(fetch_status, job_id, deadline, emit, on_status=save_status)
+        if status == "PARTIAL":
+            raise BatchError(
+                "Job PARTIAL. Some rows were isolated after retries. "
+                f"Use `sutro jobs results {job_id} --allow-partial` to include row errors."
+            )
         if status != "SUCCEEDED":
             raise BatchError(
                 f"Job {status}. Inspect {job_id}; rerunning will not submit a replacement."

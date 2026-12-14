@@ -10,6 +10,7 @@ class JobStatus(str, Enum):
     RUNNING = "RUNNING"  # Job is actively running
     RECOVERING = "RECOVERING"  # Keep polling the same job ID
     SUCCEEDED = "SUCCEEDED"  # Job completed successfully
+    PARTIAL = "PARTIAL"  # Completed with isolated structured-output errors
     CANCELLING = "CANCELLING"  # Job is in the process of being canceled
     CANCELLED = "CANCELLED"  # Job was canceled by the user
     FAILED = "FAILED"  # Job failed
@@ -18,6 +19,7 @@ class JobStatus(str, Enum):
     def terminal_statuses(cls) -> list["JobStatus"]:
         return [
             cls.SUCCEEDED,
+            cls.PARTIAL,
             cls.FAILED,
             cls.CANCELLING,
             cls.CANCELLED,

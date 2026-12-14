@@ -293,6 +293,9 @@ def status(job_id):
     help="Include the cumulative logprobs in the results.",
 )
 @click.option(
+    "--allow-partial", is_flag=True, help="Accept partial results with isolated row errors."
+)
+@click.option(
     "--save",
     is_flag=True,
     help="Download the results to the current working directory. The file name will be the job_id.",
@@ -307,13 +310,14 @@ def results(
     job_id,
     include_inputs,
     include_cumulative_logprobs,
+    allow_partial=False,
     save=False,
     save_format="parquet",
 ):
     """Get the results of a job."""
     sdk = get_sdk()
     job_results = sdk.get_job_results(
-        job_id, include_inputs, include_cumulative_logprobs
+        job_id, include_inputs, include_cumulative_logprobs, allow_partial=allow_partial
     )
     if job_results is None or len(job_results) == 0:
         print(Fore.YELLOW + "No results found for job " + job_id + "." + Style.RESET_ALL)

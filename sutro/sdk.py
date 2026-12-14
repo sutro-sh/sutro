@@ -906,7 +906,7 @@ class Sutro:
                 JobStatus.RUNNING,
                 JobStatus.SUCCEEDED,
             ):
-                if status in (JobStatus.FAILED, JobStatus.CANCELLED):
+                if status in (JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.PARTIAL):
                     self._report_attached_job_failure(job_id, status, spinner)
                 else:
                     message = (
@@ -970,6 +970,7 @@ class Sutro:
                                     status = observed_status
                                     if status in (
                                         JobStatus.SUCCEEDED,
+                                        JobStatus.PARTIAL,
                                         JobStatus.FAILED,
                                         JobStatus.CANCELLED,
                                     ):
@@ -997,6 +998,7 @@ class Sutro:
                     # for a failed job. Only persisted status establishes success.
                     if status not in (
                         JobStatus.SUCCEEDED,
+                        JobStatus.PARTIAL,
                         JobStatus.FAILED,
                         JobStatus.CANCELLED,
                     ):
@@ -1020,7 +1022,7 @@ class Sutro:
                         pbar.close()
                     if spinner is not None:
                         spinner.stop()
-            if status in (JobStatus.FAILED, JobStatus.CANCELLED):
+            if status in (JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.PARTIAL):
                 self._report_attached_job_failure(job_id, status, spinner)
             if success:
                 spinner.text = to_colored_text(
@@ -1674,7 +1676,6 @@ class Sutro:
             job_id (str): The ID of the job to attach to
         """
 
-        s = requests.Session()
         pbar = None
 
         with yaspin(
@@ -1697,6 +1698,9 @@ class Sutro:
                         )
                     )
                     return
+                case "PARTIAL":
+                    self._report_attached_job_failure(job_id, JobStatus.PARTIAL, spinner)
+                    return
                 case "FAILED":
                     spinner.write(
                         to_colored_text("❌ Job is in failed state.", state="fail")
@@ -1711,7 +1715,6 @@ class Sutro:
                     spinner.write(to_colored_text("✔ Job found!", state="success"))
 
         total_rows = job["num_rows"]
-        success = False
 
         try:
             with self.do_request(
@@ -1728,6 +1731,7 @@ class Sutro:
                 # TODO: Restore a deployment-local batch UI link when Sutro
                 # deployments expose one.
                 spinner.start()
+                status = None
                 for line in streaming_response.iter_lines():
                     if line:
                         try:
@@ -1751,13 +1755,20 @@ class Sutro:
                                 pbar.refresh()
                             if json_obj["result"] == total_rows:
                                 pbar.close()
-                                success = True
+                        elif json_obj["update_type"] == "heartbeat":
+                            status = self._fetch_stream_job_status(job_id)
+                            if status in (JobStatus.SUCCEEDED, JobStatus.PARTIAL, JobStatus.FAILED, JobStatus.CANCELLED):
+                                break
                         elif json_obj["update_type"] == "tokens":
                             if pbar is not None:
                                 pbar.postfix = f"Input tokens processed: {json_obj['result']['input_tokens']}, Tokens generated: {json_obj['result']['output_tokens']}, Total tokens/s: {json_obj['result'].get('total_tokens_processed_per_second')}"
                                 pbar.refresh()
 
-                if success:
+                else:
+                    # Row progress alone cannot distinguish a complete result
+                    # from a partial one. Wait for the persisted outcome.
+                    status = self._await_stream_job_completion(job_id, spinner)
+                if status == JobStatus.SUCCEEDED:
                     spinner.write(
                         to_colored_text(
                             f"✔ Job succeeded. Use `sutro jobs results {job_id}` to obtain results.",
@@ -1765,6 +1776,8 @@ class Sutro:
                         )
                     )
                     spinner.stop()
+                elif status is not None:
+                    self._report_attached_job_failure(job_id, status, spinner)
         except KeyboardInterrupt:
             pass
         finally:
@@ -1948,6 +1961,12 @@ class Sutro:
         """Report the same terminal failure details before and after streaming."""
         if status == JobStatus.CANCELLED:
             message = "Job has been cancelled."
+        elif status == JobStatus.PARTIAL:
+            message = (
+                f"Job {job_id} is PARTIAL. Some rows were isolated after retries. "
+                f"Use `sutro jobs results {job_id} --allow-partial` or "
+                f"`get_job_results('{job_id}', allow_partial=True)` to include row errors."
+            )
         else:
             try:
                 response_data = self._request_attached_job_json(
@@ -2053,6 +2072,7 @@ class Sutro:
             status = self._fetch_stream_job_status(job_id, timeout_budget=remaining)
             if status in (
                 JobStatus.SUCCEEDED,
+                JobStatus.PARTIAL,
                 JobStatus.FAILED,
                 JobStatus.CANCELLED,
             ):
@@ -2135,6 +2155,7 @@ class Sutro:
         disable_cache: bool = False,
         unpack_json: bool = True,
         unwrap_reasoning: bool = False,
+        allow_partial: bool = False,
     ) -> pl.DataFrame | pd.DataFrame:
         """
         Get the results of a job by its ID.
@@ -2150,6 +2171,8 @@ class Sutro:
             disable_cache (bool, optional): Whether to disable the cache. Defaults to False.
             unpack_json (bool, optional): If the output_column is formatted as a JSON string, decides whether to unpack JSON fields into separate columns. Defaults to True. Customer JSON property names are preserved.
             unwrap_reasoning (bool, optional): Explicitly flatten legacy reasoning envelopes with structured content. Defaults to False because customer JSON can have the same shape. Ignored when unpack_json=False.
+            allow_partial (bool): Accept PARTIAL results. Isolated rows have null outputs
+                and a JSON error in sutro_row_error. Defaults to False.
 
         Raises:
             ValueError: Expanded JSON fields conflict with existing result or original DataFrame columns, or with each other. Set unpack_json=False to retain raw outputs.
@@ -2177,6 +2200,7 @@ class Sutro:
                     and cache_info.get("version") == 1
                     and cache_info.get("output_key") == "outputs"
                     and "outputs" in schema.names
+                    and "sutro_row_error" not in schema.names
                     and isinstance(cache_info.get("include_inputs"), bool)
                     and isinstance(cache_info.get("include_cumulative_logprobs"), bool)
                     and (not include_inputs or cache_info["include_inputs"])
@@ -2226,6 +2250,8 @@ class Sutro:
                 "include_inputs": include_inputs,
                 "include_cumulative_logprobs": include_cumulative_logprobs,
             }
+            if allow_partial:
+                payload["allow_partial"] = True
             with yaspin(
                 SPINNER,
                 text=to_colored_text(f"Gathering results from job: {job_id}"),
@@ -2254,7 +2280,9 @@ class Sutro:
 
             results_df = pl.DataFrame(response_data["results"])
 
-            if not disable_cache:
+            # A later caller (including older SDK versions) may require every
+            # row. Keep partial responses out of the shared raw results cache.
+            if not disable_cache and "sutro_row_error" not in results_df.columns:
                 os.makedirs(os.path.dirname(cache_file_path), exist_ok=True)
                 # Cache the unrenamed API columns and their provenance so any
                 # later output_column can be applied without reinterpreting IDs.
@@ -2312,6 +2340,7 @@ class Sutro:
         standard_columns = {
             output_column,
             "confidence_score",
+            "sutro_row_error",
         }
         standard_columns.update(
             name for name, included in source_optional_columns.items() if included
@@ -2327,6 +2356,7 @@ class Sutro:
             (output_column, True),
             ("cumulative_logprobs", include_cumulative_logprobs),
             ("confidence_score", "confidence_score" in results_df.columns),
+            ("sutro_row_error", "sutro_row_error" in results_df.columns),
         ]
 
         columns_to_keep = list(
@@ -2449,6 +2479,7 @@ class Sutro:
         include_cumulative_logprobs: bool = False,
         expires_in_seconds: int = 3600,
         preparation_timeout: float = RESULTS_PREPARATION_TIMEOUT_SECONDS,
+        allow_partial: bool = False,
     ) -> Optional[dict]:
         """
         Get presigned download URLs for a job's results artifact.
@@ -2461,6 +2492,7 @@ class Sutro:
 
         Args:
             job_id (str): The ID of the job to retrieve results for.
+            allow_partial (bool): Accept PARTIAL results with per-row errors.
             include_inputs (bool, optional): Whether to include the inputs in the results. Defaults to False.
             include_cumulative_logprobs (bool, optional): Whether to include the cumulative logprobs in the results. Defaults to False.
             expires_in_seconds (int, optional): How long the presigned URLs remain valid, up to 7 days. Defaults to 3600 (1 hour).
@@ -2497,6 +2529,7 @@ class Sutro:
                         "include_inputs": include_inputs,
                         "include_cumulative_logprobs": include_cumulative_logprobs,
                         "expires_in_seconds": expires_in_seconds,
+                        **({"allow_partial": True} if allow_partial else {}),
                     },
                 )
                 if 300 <= response.status_code < 400:
@@ -2536,6 +2569,7 @@ class Sutro:
         resume: bool = True,
         expires_in_seconds: int = 3600,
         preparation_timeout: float = RESULTS_PREPARATION_TIMEOUT_SECONDS,
+        allow_partial: bool = False,
     ) -> Optional[str]:
         """
         Download a job's results as a Parquet file on local disk.
@@ -2550,6 +2584,7 @@ class Sutro:
 
         Args:
             job_id (str): The ID of the job to download results for.
+            allow_partial (bool): Accept PARTIAL results with per-row errors.
             output_path (str, optional): Where to write the Parquet file. May be a directory
                 (the server-provided artifact filename is used) or a full file path.
                 Defaults to the artifact filename in the current directory.
@@ -2571,6 +2606,7 @@ class Sutro:
             include_cumulative_logprobs=include_cumulative_logprobs,
             expires_in_seconds=expires_in_seconds,
             preparation_timeout=preparation_timeout,
+            **({"allow_partial": True} if allow_partial else {}),
         )
         if payload is None:
             return None
@@ -2862,6 +2898,7 @@ class Sutro:
         output_column: str = "inference_result",
         is_cost_estimate: bool = False,
         unwrap_reasoning: bool = False,
+        allow_partial: bool = False,
     ) -> pl.DataFrame | None:
         """
         Waits for job completion to occur and then returns the results upon
@@ -2873,6 +2910,7 @@ class Sutro:
             job_id (str): The ID of the job to await.
             timeout (Optional[int]): The max time in seconds the function should wait for job results for. Default is 86400 (24 hours, the priority 1 completion target).
             unwrap_reasoning (bool): Pass True to flatten legacy reasoning envelopes when retrieving results.
+            allow_partial (bool): Accept PARTIAL results with per-row errors.
 
         Returns:
             pl.DataFrame: The results of the job in a polars DataFrame.
@@ -2897,7 +2935,11 @@ class Sutro:
             except requests.HTTPError as error:
                 spinner.write(to_colored_text(f"Bad status code: {error.response.status_code}", state="fail"))
                 return None
-            if status != "SUCCEEDED":
+            if status == JobStatus.PARTIAL:
+                if not allow_partial:
+                    self._report_attached_job_failure(job_id, status, spinner)
+                    return None
+            elif status != JobStatus.SUCCEEDED:
                 spinner.write(to_colored_text(f"Job {status}", state="fail"))
                 return None
             spinner.stop()
@@ -2905,6 +2947,7 @@ class Sutro:
                 return self.get_job_results(
                     job_id, output_column=output_column,
                     **({"unwrap_reasoning": True} if unwrap_reasoning else {}),
+                    **({"allow_partial": True} if allow_partial else {}),
                 )
         return None
 
@@ -2976,6 +3019,7 @@ class Sutro:
                     JobStatus.STARTING,
                     JobStatus.RUNNING,
                     JobStatus.SUCCEEDED,
+                    JobStatus.PARTIAL,
                     JobStatus.FAILED,
                     JobStatus.CANCELLED,
                 ):

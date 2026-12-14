@@ -7,7 +7,9 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import polars as pl
+import requests
 
+from sutro.interfaces import JobStatus
 from sutro.sdk import Sutro
 
 
@@ -43,6 +45,70 @@ class TestJobResultsJson(unittest.TestCase):
         }
         with patch.object(self.client, "do_request", return_value=response):
             return self.client.get_job_results("job", disable_cache=True, **kwargs)
+
+    def test_partial_rows_remain_aligned_and_cannot_be_reused_without_opt_in(self):
+        error = json.dumps({"row_index": 1, "error_type": "StructuredOutputExhausted"})
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"results": {
+            "outputs": ['{"label":"yes"}', None],
+            "sutro_row_error": [None, error],
+            "confidence_score": [1.0, None],
+        }}
+        conflict = MagicMock(status_code=409)
+        conflict.json.return_value = {"detail": "PARTIAL: set allow_partial=true"}
+        with patch.object(
+            self.client, "do_request",
+            side_effect=[response, requests.HTTPError(response=conflict)],
+        ) as request:
+            frame = self.client.get_job_results(
+                "job", with_original_df=pl.DataFrame({"id": [10, 20]}), allow_partial=True
+            )
+            self.assertTrue(request.call_args.kwargs["json"]["allow_partial"])
+            self.assertEqual(frame.to_dicts(), [
+                {"id": 10, "label": "yes", "confidence_score": 1.0, "sutro_row_error": None},
+                {"id": 20, "label": None, "confidence_score": None, "sutro_row_error": error},
+            ])
+            self.assertIsNone(self.client.get_job_results("job"))
+            self.assertNotIn("allow_partial", request.call_args.kwargs["json"])
+            self.assertEqual(request.call_count, 2)
+
+    def test_partial_is_terminal_and_requires_opt_in_when_waiting(self):
+        self.assertTrue(JobStatus.PARTIAL.is_terminal())
+        with patch.object(self.client, "_fetch_job_status", return_value="PARTIAL"), \
+             patch.object(self.client, "get_job_results") as results:
+            self.assertIsNone(self.client.await_job_completion("job"))
+            results.assert_not_called()
+            self.client.await_job_completion("job", allow_partial=True)
+            results.assert_called_once_with("job", output_column="inference_result", allow_partial=True)
+
+    def test_attach_reports_isolation_on_heartbeat_even_after_full_progress(self):
+        stream = MagicMock()
+        stream.__enter__.return_value = stream
+
+        def events():
+            yield b'{"update_type":"progress","result":2}'
+            yield b'{"update_type":"heartbeat"}'
+            self.fail("Still listening after terminal status")
+
+        stream.iter_lines.return_value = events()
+        with (
+            patch.object(self.client, "_fetch_job", return_value={"status": "RUNNING", "num_rows": 2}),
+            patch.object(self.client, "do_request", return_value=stream),
+            patch.object(self.client, "_fetch_stream_job_status", return_value="PARTIAL"),
+            patch("sutro.sdk.fancy_tqdm", return_value=MagicMock(n=0)),
+            patch("sutro.sdk.yaspin") as spinner,
+        ):
+            self.client.attach("job")
+        message = spinner.return_value.write.call_args.args[0]
+        self.assertIn("PARTIAL", message)
+        self.assertIn("--allow-partial", message)
+
+    def test_partial_parquet_download_passes_opt_in_to_the_server(self):
+        response = MagicMock(status_code=200)
+        response.json.return_value = None
+        with patch.object(self.client, "do_request", return_value=response) as request:
+            self.client.download_job_results("job", allow_partial=True)
+        self.assertTrue(request.call_args.kwargs["params"]["allow_partial"])
 
     def test_customer_content_object_is_preserved_by_default(self):
         output = {
